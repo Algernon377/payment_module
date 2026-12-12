@@ -1,0 +1,52 @@
+stages:
+  - test
+  - build
+
+variables:
+  UV_LINK_MODE: copy
+  UV_CACHE_DIR: .uv-cache
+
+.uv:
+  image: ghcr.io/astral-sh/uv:0.12.3-python3.13-trixie-slim
+  cache:
+    key:
+      files:
+        - uv.lock
+    paths:
+      - .uv-cache
+  before_script:
+    - uv sync --frozen
+
+tests:
+  extends: .uv
+  stage: test
+  script:
+    - uv run pytest
+
+migrations:
+  extends: .uv
+  stage: test
+  services:
+    - postgres:17-alpine
+  variables:
+    POSTGRES_DB: payments
+    POSTGRES_USER: payments
+    POSTGRES_PASSWORD: payments
+    API_KEY: ci
+    RABBIT_URL: amqp://guest:guest@localhost:5672/
+    DATABASE_URL: postgresql+asyncpg://payments:payments@postgres:5432/payments
+  script:
+    - uv run alembic upgrade head
+
+build:
+  stage: build
+  image: docker:27
+  services:
+    - docker:27-dind
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  script:
+    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+    - docker build -t "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA" -t "$CI_REGISTRY_IMAGE:latest" .
+    - docker push "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA"
+    - docker push "$CI_REGISTRY_IMAGE:latest"
